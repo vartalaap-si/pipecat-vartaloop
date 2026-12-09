@@ -399,7 +399,7 @@ async def test_a_mood_spanning_sentences_reaches_every_sentence_and_no_tag_is_se
     assert texts[:4] == [
         "<warm> Namaste, Aurelian mein swagat hai.",
         "<warm> Aapka suite taiyaar hai.",
-        "</warm> <whispers> Ek baat bataun?",
+        "<whispers> Ek baat bataun?",
         "<whispers> Aaj kuch khaas hai.",
     ]
     # the tail is spoken (alone or with the last sentence), never a closing tag on its own
