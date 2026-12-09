@@ -32,6 +32,8 @@ from pipecat.tests.utils import SleepFrame, run_test
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from pipecat_vartaloop._tags import MOODS, SOUNDS
+from pipecat_vartaloop.expression import _VOCABULARY, VartaloopExpressionAdapter
 from pipecat_vartaloop.tts import (
     VARTALOOP_SAMPLE_RATE,
     VartaloopHttpTTSService,
@@ -357,3 +359,134 @@ async def test_http_service_reports_a_non_200():
     errors = [f for f in up if isinstance(f, ErrorFrame)]
     assert errors and "401" in errors[0].error
     assert not [f for f in down if isinstance(f, TTSAudioRawFrame)]
+
+
+# expressive voices (hx_ Hinglish v5, x_ English (US))
+
+
+async def _speak_reply(tts, chunks: list[str], **params) -> list:
+    from pipecat.pipeline.worker import PipelineParams
+
+    down, _ = await run_test(
+        tts,
+        frames_to_send=[
+            LLMFullResponseStartFrame(),
+            *[LLMTextFrame(c) for c in chunks],
+            LLMFullResponseEndFrame(),
+            SleepFrame(0.6),
+        ],
+        pipeline_params=PipelineParams(**params) if params else None,
+    )
+    return down
+
+
+@pytest.mark.asyncio
+async def test_a_mood_spanning_sentences_reaches_every_sentence_and_no_tag_is_sent_alone():
+    fake = _FakeVartaloop()
+    server, url = await _serve(fake)
+    reply = (
+        "<warm> Namaste, Aurelian mein swagat hai. Aapka suite taiyaar hai. </warm> "
+        "<whispers> Ek baat bataun? Aaj kuch khaas hai. </whispers> <laughs>"
+    )
+    try:
+        tts = _ws_service(url, voice="hx_bela")
+        await _speak_reply(tts, [reply[i : i + 7] for i in range(0, len(reply), 7)])
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    texts = [m["text"].strip() for m in fake.received]
+    assert texts[:4] == [
+        "<warm> Namaste, Aurelian mein swagat hai.",
+        "<warm> Aapka suite taiyaar hai.",
+        "</warm> <whispers> Ek baat bataun?",
+        "<whispers> Aaj kuch khaas hai.",
+    ]
+    # the tail is spoken (alone or with the last sentence), never a closing tag on its own
+    assert "<laughs>" in " ".join(texts[3:])
+    assert all(t not in ("</whispers>", "</warm>") for t in texts)
+    assert all("style" not in m for m in fake.received)
+
+
+@pytest.mark.asyncio
+async def test_expression_on_an_expressive_voice_is_a_mood_around_untagged_sentences():
+    fake = _FakeVartaloop()
+    server, url = await _serve(fake)
+    try:
+        tts = _ws_service(url, voice="x_becca", expression="whisper")
+        await _speak_reply(tts, ["It is a secret. ", "<excited> Tell nobody! </excited>"])
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert [m["text"].strip() for m in fake.received] == [
+        "<whispers> It is a secret. </whispers>",
+        # the aggregator cuts the closing tag off; it is not sent on its own
+        "<excited> Tell nobody!",
+    ]
+    assert all("style" not in m for m in fake.received)
+
+
+@pytest.mark.asyncio
+async def test_tags_are_removed_for_a_voice_that_would_read_them_aloud():
+    fake = _FakeVartaloop()
+    server, url = await _serve(fake)
+    try:
+        tts = _ws_service(url, voice="saanvi")
+        await _speak_reply(tts, ["<warm> Namaste, <laughs> kaise ho? </warm>"])
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert [m["text"].strip() for m in fake.received] == ["Namaste, kaise ho?"]
+
+
+@pytest.mark.asyncio
+async def test_expressive_conversation_tags_are_written_in_vartaloop_markup():
+    fake = _FakeVartaloop()
+    server, url = await _serve(fake)
+    try:
+        tts = _ws_service(url, voice="hx_sahil")
+        assert isinstance(tts.get_expression_adapter(), VartaloopExpressionAdapter)
+        await _speak_reply(
+            tts,
+            ["<<warm>> Namaste! [[laugh]] Aapka ", "<<slow: code 4 7 2>> hai. [[pause 900]] Bye."],
+            enable_expressive_conversation=True,
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+    sent = " | ".join(" ".join(m["text"].split()) for m in fake.received)
+    assert "<warm> Namaste! </warm>" in sent
+    assert "<laughs>" in sent
+    assert "<warm> <slow> code 4 7 2 </slow> </warm>" in sent
+    assert "<longpause>" in sent
+    assert "<<" not in sent and "[[" not in sent
+
+
+def test_the_adapter_only_names_moods_and_sounds_vartaloop_performs():
+    caps = VartaloopExpressionAdapter().capabilities()
+    assert {t.name for t in caps.delivery} == MOODS
+    assert {t.name for t in caps.sounds} == SOUNDS
+    for universal, names in _VOCABULARY.items():
+        assert all(n in MOODS | SOUNDS for n in names), universal
+    adapter = VartaloopExpressionAdapter()
+    assert adapter.format_pause(600).strip() == "<pause>"
+    assert adapter.format_pause(1500).strip() == "<longpause>"
+    assert adapter.format_text("Hi.", ["warm"], None).strip() == "<warm> Hi. </warm>"
+
+
+def test_the_adapter_is_used_only_on_expressive_voices():
+    tts = VartaloopHttpTTSService(
+        api_key="k", settings=VartaloopHttpTTSService.Settings(voice="saanvi")
+    )
+    assert not isinstance(tts.get_expression_adapter(), VartaloopExpressionAdapter)
+    tts = VartaloopHttpTTSService(
+        api_key="k", settings=VartaloopHttpTTSService.Settings(voice="x_stanley")
+    )
+    assert isinstance(tts.get_expression_adapter(), VartaloopExpressionAdapter)
+
+
+def test_roman_hindi_is_sent_only_when_off():
+    s = VartaloopTTSService.Settings(voice="saanvi", roman_hindi="auto")
+    assert "roman_hindi" not in _utterance_body(s, text="x", request_id="r")
+    s = VartaloopTTSService.Settings(voice="saanvi", roman_hindi="off")
+    assert _utterance_body(s, text="x", request_id="r")["roman_hindi"] == "off"

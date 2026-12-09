@@ -5,7 +5,7 @@ Indian-language voices (model `narad`), streamed from the first 80 ms frame. It 
 [Pipecat community integration](https://docs.pipecat.ai/api-reference/server/services/community-integrations), installed
 as its own package and imported as `pipecat_vartaloop`.
 
-Tested with Pipecat 1.15 (`main`, 2026-11-07). Maintained by Vartaloop, the company behind the service.
+Tested with Pipecat 1.18 (2026-12-09); 1.18 or later is required. Maintained by Vartaloop, the company behind the service.
 
 ```bash
 uv add pipecat-vartaloop
@@ -44,17 +44,29 @@ and applies from the next sentence without reconnecting.
 
 | field | default | API field | notes |
 |---|---|---|---|
-| `voice` | `saanvi` | `voice` | any id from `GET /v1/voices`; the voice decides the language and the normaliser |
+| `voice` | `saanvi` | `voice` | any id from `GET /v1/voices`; the voice decides the language and the model. `hx_…` and `x_…` are the expressive voices (see below) |
 | `model` | `narad` | — | the model family; the server picks the model from the voice |
-| `expression` (alias `style`) | `neutral` | `style` | `excited`, `sad`, `whisper` on the voices that carry them |
+| `expression` (alias `style`) | `neutral` | `style` | `excited`, `sad`, `whisper` on the voices that carry them; on an expressive voice a mood tag (any of the 82 moods) |
 | `digits` | `auto` | `digits` | `hi`, `mixed`, `en`, `auto` |
 | `speed` (alias `pace`) | voice's pace | `speed` | 0.5–2.0 |
 | `temperature` | server 0.3 | `temperature` | 0–2 |
 | `seed` | random | `seed` | |
 | `postfx` | server on | `postfx` | |
 | `profile` | `default` | `profile` | `telephony` |
+| `roman_hindi` | server `auto` | `roman_hindi` | `off` reads Latin words as written instead of as Roman Hindi |
 | `raw` | `False` | `raw` | skip the normaliser |
 | `language` | `None` | — | not a parameter: the voice decides |
+
+## Expressive voices
+
+Voices starting with `hx_` (Hinglish v5 Expressive, such as `hx_bela` and `hx_sahil`) and `x_` (English (US) Expressive, such as `x_becca` and `x_stanley`) take direction inside the text: a mood around words (`<warm> … </warm>`, `<whispers> … </whispers>`), a sound at a point (`<laughs>`, `<sighs>`) or a pause (`<pause>`, `<longpause>`).
+
+There are two ways to use them:
+
+- **Vartaloop tags in the prompt.** Ask the LLM to write the tags. The service keeps a mood going when the reply is cut into sentences and never sends a tag on its own. On these voices `expression` becomes a mood around every sentence that has none (any of the 82 moods, such as `warm` or `reassuring`).
+- **Pipecat expressive conversation.** With `PipelineParams(enable_expressive_conversation=True)`, Pipecat's universal tags (`<<warm>>`, `[[laugh]]`, `[[pause 800]]`, `<<slow: 4 7 2>>`) are written in Vartaloop's markup by `VartaloopExpressionAdapter`, which declares the 82 moods and 17 sounds.
+
+On the other voices the tags are removed before synthesis, so they are never read aloud. See the [Hinglish v5 Expressive](https://docs.vartaloop.ai/guides/expressive-hinglish/) and [English (US) Expressive](https://docs.vartaloop.ai/guides/expressive-english/) guides for every tag.
 
 ## Example
 

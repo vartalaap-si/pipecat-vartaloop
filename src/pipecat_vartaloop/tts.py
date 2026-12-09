@@ -20,6 +20,7 @@ from typing import Any, ClassVar
 
 import aiohttp
 from loguru import logger
+from pipecat.adapters.tts.base_expression_adapter import BaseExpressionAdapter
 from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
@@ -34,6 +35,9 @@ from pipecat.transcriptions.language import Language
 from pipecat.utils.tracing.service_decorators import traced_tts
 from pipecat.utils.types import NOT_GIVEN, NotGiven, is_given
 from websockets.protocol import State
+
+from . import _tags
+from .expression import VartaloopExpressionAdapter
 
 VARTALOOP_API_KEY_ENV = "VARTALOOP_API_KEY"
 _LEGACY_API_KEY_ENV = "VARTALAAP_API_KEY"  # the product's earlier name, still honoured
@@ -55,10 +59,15 @@ class VartaloopTTSSettings(TTSSettings):
         model: The model family; ``narad`` is the current one. Kept for metrics and
             future routing, the server picks the model from the voice.
         voice: Voice id (``saanvi``, ``sahil``, …; ``GET /v1/voices`` lists them). The voice
-            decides the language and so the text normaliser.
+            decides the language and the model. Voices starting ``hx_`` (Hinglish v5
+            Expressive, e.g. ``hx_bela``) and ``x_`` (English (US) Expressive, e.g.
+            ``x_becca``) take mood, sound and pause tags in the text: ``<warm> … </warm>``,
+            ``<laughs>``, ``<pause>``.
         language: Not used: the voice decides the language. Always ``None``.
         expression: Delivery of the voice: ``neutral`` (default, sends nothing), ``excited``,
-            ``sad`` or ``whisper``. A voice without that expression plays neutral.
+            ``sad`` or ``whisper``. A voice without that expression plays neutral. On an
+            expressive voice it is a mood tag around every sentence that has none of its own,
+            and any of the 82 moods is accepted (``warm``, ``reassuring``, …).
         digits: How digits are read in Hinglish text: ``auto`` (default), ``hi`` (Hindi
             number words), ``mixed`` (codes and phones in English digit names, amounts in
             Hindi) or ``en`` (English number words with Indian grouping).
@@ -68,6 +77,8 @@ class VartaloopTTSSettings(TTSSettings):
         postfx: The server's output chain (loudness to -16 LUFS, high-pass, limiter).
             ``None`` keeps the server default (on).
         profile: ``default`` or ``telephony`` (shaped for 8 kHz mu-law delivery).
+        roman_hindi: ``auto`` (server default) reads typed Roman Hindi ("aapka order kal
+            aayega") as Hindi; ``off`` reads Latin words as written.
         raw: Skip the server's text normaliser; the text is already normalised.
     """
 
@@ -78,6 +89,7 @@ class VartaloopTTSSettings(TTSSettings):
     seed: int | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
     postfx: bool | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
     profile: str | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
+    roman_hindi: str | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
     raw: bool | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
 
     _aliases: ClassVar[dict[str, str]] = {
@@ -99,6 +111,7 @@ def _default_settings() -> VartaloopTTSSettings:
         seed=None,
         postfx=None,
         profile=None,
+        roman_hindi=None,
         raw=False,
     )
 
@@ -126,7 +139,12 @@ def _utterance_body(
         "format": "pcm16",
         "request_id": request_id,
     }
-    if is_given(settings.expression) and settings.expression not in (None, "neutral"):
+    if (
+        is_given(settings.expression)
+        and settings.expression not in (None, "neutral")
+        and not _tags.is_expressive(str(settings.voice))
+    ):
+        # the expressive voices take their direction as tags in the text, never as `style`
         body["style"] = settings.expression
     if is_given(settings.digits) and settings.digits is not None:
         body["digits"] = settings.digits
@@ -140,12 +158,54 @@ def _utterance_body(
         body["postfx"] = settings.postfx
     if is_given(settings.profile) and settings.profile not in (None, "default"):
         body["profile"] = settings.profile
+    if is_given(settings.roman_hindi) and settings.roman_hindi not in (None, "auto"):
+        body["roman_hindi"] = settings.roman_hindi
     if is_given(settings.raw) and settings.raw:
         body["raw"] = True
     return body
 
 
-class VartaloopTTSService(WebsocketTTSService):
+def _prepare_text(settings: VartaloopTTSSettings, text: str, carry: _tags.TagCarry) -> str | None:
+    """The text to send for one sentence, or ``None`` when there is nothing to say.
+
+    On an expressive voice a mood left open by an earlier sentence of the turn is reopened,
+    ``expression`` becomes a mood around a sentence without one, and a sentence of only
+    closing tags is not sent (the server refuses it). On the other voices the tags are
+    removed, since they would be read out as words.
+    """
+    if not _tags.is_expressive(str(settings.voice)):
+        return _tags.strip_tags(text) or None
+    expression = settings.expression if is_given(settings.expression) else None
+    return carry.prepare(text, expression=_tags.expression_mood(expression))
+
+
+class _ExpressiveMixin:
+    """What both services share for the expressive voices: the expression adapter, and the
+    tags carried across the sentences of each turn."""
+
+    _settings: VartaloopTTSSettings
+    _vartaloop_adapter = VartaloopExpressionAdapter()
+
+    # the carry of each turn (context) still being spoken
+    _tag_carries: dict[str, _tags.TagCarry]
+
+    def _carry(self, context_id: str) -> _tags.TagCarry:
+        if not hasattr(self, "_tag_carries"):
+            self._tag_carries = {}
+        # one request per sentence: a sentence of only sounds is sent as it is
+        return self._tag_carries.setdefault(context_id, _tags.TagCarry(hold_sounds=False))
+
+    def _drop_carry(self, context_id: str | None):
+        if context_id is not None and hasattr(self, "_tag_carries"):
+            self._tag_carries.pop(context_id, None)
+
+    def _expression_adapter_for_voice(self, base: BaseExpressionAdapter) -> BaseExpressionAdapter:
+        if _tags.is_expressive(str(self._settings.voice)):
+            return self._vartaloop_adapter
+        return base
+
+
+class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
     """Text-to-speech over Vartaloop's WebSocket API (``WS /v1/tts/stream``).
 
     One connection per session. Every sentence of a turn is sent as its own utterance
@@ -211,6 +271,14 @@ class VartaloopTTSService(WebsocketTTSService):
             True, as the service reports time to first byte.
         """
         return True
+
+    def get_expression_adapter(self) -> BaseExpressionAdapter:
+        """Vartaloop's mood, sound and pause tags on an expressive voice, otherwise none.
+
+        Returns:
+            The expression adapter for the current voice.
+        """
+        return self._expression_adapter_for_voice(super().get_expression_adapter())
 
     def language_to_service_language(self, language: Language) -> str | None:
         """The voice decides the language; there is no language parameter.
@@ -303,6 +371,7 @@ class VartaloopTTSService(WebsocketTTSService):
         ctx = context_id or self.get_active_audio_context_id()
         if not ctx:
             return
+        self._drop_carry(ctx)
         self._closing.add(ctx)
         await self._maybe_close_context(ctx)
 
@@ -327,6 +396,7 @@ class VartaloopTTSService(WebsocketTTSService):
         connection is opened right away for the next turn.
         """
         self._closing.discard(context_id)
+        self._drop_carry(context_id)
         in_flight = context_id in self._utterances.values() or (
             self._current is not None and self._current[1] == context_id
         )
@@ -413,6 +483,15 @@ class VartaloopTTSService(WebsocketTTSService):
             Frame: TTSStartedFrame on the first utterance of a context, then None.
         """
         try:
+            prepared = _prepare_text(self._settings, text, self._carry(context_id))
+        except ValueError as e:
+            yield ErrorFrame(error=f"Vartaloop: {e}")
+            return
+        if prepared is None:
+            yield None
+            return
+        text = prepared
+        try:
             if not self._websocket or self._websocket.state is State.CLOSED:
                 await self._connect()
 
@@ -438,7 +517,7 @@ class VartaloopTTSService(WebsocketTTSService):
             yield ErrorFrame(error=f"Unknown error occurred: {e}")
 
 
-class VartaloopHttpTTSService(TTSService):
+class VartaloopHttpTTSService(_ExpressiveMixin, TTSService):
     """Text-to-speech over Vartaloop's HTTP API (``POST /v1/tts``).
 
     One request per sentence, the chunked PCM body forwarded as it arrives. Simpler than
@@ -496,6 +575,14 @@ class VartaloopHttpTTSService(TTSService):
         """
         return True
 
+    def get_expression_adapter(self) -> BaseExpressionAdapter:
+        """Vartaloop's mood, sound and pause tags on an expressive voice, otherwise none.
+
+        Returns:
+            The expression adapter for the current voice.
+        """
+        return self._expression_adapter_for_voice(super().get_expression_adapter())
+
     def language_to_service_language(self, language: Language) -> str | None:
         """The voice decides the language; there is no language parameter.
 
@@ -506,6 +593,20 @@ class VartaloopHttpTTSService(TTSService):
             None.
         """
         return None
+
+    async def flush_audio(self, context_id: str | None = None):
+        """End of the turn: forget the moods carried across its sentences.
+
+        Args:
+            context_id: The turn's context.
+        """
+        await super().flush_audio(context_id)
+        self._drop_carry(context_id)
+
+    async def on_audio_context_interrupted(self, context_id: str):
+        """Forget the interrupted turn's carried moods."""
+        self._drop_carry(context_id)
+        await super().on_audio_context_interrupted(context_id)
 
     async def cleanup(self):
         """Release the HTTP session the service created."""
@@ -530,6 +631,14 @@ class VartaloopHttpTTSService(TTSService):
         Yields:
             Frame: Audio frames as the chunked response arrives.
         """
+        try:
+            prepared = _prepare_text(self._settings, text, self._carry(context_id))
+        except ValueError as e:
+            yield ErrorFrame(error=f"Vartaloop: {e}")
+            return
+        if prepared is None:
+            return
+        text = prepared
         request_id = uuid.uuid4().hex
         payload = _utterance_body(self._settings, text=text, request_id=request_id)
         payload["stream"] = True
