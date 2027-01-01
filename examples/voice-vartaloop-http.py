@@ -20,7 +20,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
-from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.daily.transport import DailyParams
@@ -28,7 +27,7 @@ from pipecat.transports.livekit.transport import LiveKitParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
-from pipecat_vartaloop import VartaloopHttpTTSService
+from pipecat_vartaloop import VartaloopHttpTTSService, VartaloopSTTService
 
 load_dotenv(override=True)
 
@@ -61,18 +60,16 @@ transport_params = {
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     logger.info("Starting bot")
 
-    stt = DeepgramSTTService(
-        api_key=os.environ["DEEPGRAM_API_KEY"],
-        settings=DeepgramSTTService.Settings(language="hi"),
-    )
+    # Hindi with the English words people mix in. Keys: VARTALOOP_STT_API_KEY, or
+    # VARTALOOP_API_KEY when that one is good for both.
+    stt = VartaloopSTTService(settings=VartaloopSTTService.Settings(language="hi"))
 
-    # Hinglish voice. The voice decides the language and the text normaliser; `digits`
-    # picks how numbers, OTPs and amounts are read; `expression` is the delivery.
+    # Hinglish v6 voice. The voice decides the language; `digits` picks how numbers, OTPs and
+    # amounts are read.
     tts = VartaloopHttpTTSService(
         api_key=os.environ["VARTALOOP_API_KEY"],
         settings=VartaloopHttpTTSService.Settings(
-            voice="saanvi",
-            expression="neutral",
+            voice="hx6_bela",
             digits="auto",
         ),
     )

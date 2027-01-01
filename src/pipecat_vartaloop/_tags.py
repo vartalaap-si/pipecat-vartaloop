@@ -6,12 +6,12 @@
 
 """Expressive tags in streamed text.
 
-The expressive voices (``hx_…`` Hinglish v5, ``x_…`` English (US)) take direction inside the text:
-a mood is a pair around words (``<warm> … </warm>``), a sound or a pause is one tag at a point
-(``<laughs>``, ``<pause>``). The server treats every WebSocket message as its own utterance, so a
-mood opened in one sentence does not carry into the next and a message that holds nothing but tags
-is refused (``400 nothing to say``). :class:`TagCarry` keeps a reply that the plugin cuts into
-sentences reading the way it was written.
+The expressive voices (``hx6_…`` Hinglish v6, ``x_…`` English (US), and ``hx_…``, the earlier
+Hinglish v5) take direction inside the text: a mood is a pair around words (``<happy> … </happy>``),
+a sound or a pause is one tag at a point (``<laughs>``, ``<pause>``). The server treats every
+WebSocket message as its own utterance, so a mood opened in one sentence does not carry into the
+next and a message that holds nothing but tags is refused (``400 nothing to say``).
+:class:`TagCarry` keeps a reply that the plugin cuts into sentences reading the way it was written.
 """
 
 from __future__ import annotations
@@ -129,6 +129,68 @@ SOUNDS = frozenset(
 )
 """The 17 sounds: one tag at the point where the sound happens."""
 
+ENGLISH_SOUNDS = SOUNDS - {"inhale", "exhale", "tsk", "hums", "snorts"}
+"""The 12 sounds of the English (US) voices, which perform all 82 moods."""
+
+HINGLISH_SOUNDS = SOUNDS - {"breath", "inhale", "sniffs"}
+"""The 14 sounds of the Hinglish voices."""
+
+HINGLISH_MOODS = frozenset(
+    [
+        "whispers",
+        "shouts",
+        "slow",
+        "fast",
+        "softly",
+        "happy",
+        "excited",
+        "cheerful",
+        "delighted",
+        "playful",
+        "amused",
+        "proud",
+        "enthusiastic",
+        "lively",
+        "tender",
+        "soothing",
+        "encouraging",
+        "friendly",
+        "hopeful",
+        "relieved",
+        "empathetic",
+        "confident",
+        "serious",
+        "authoritative",
+        "determined",
+        "sad",
+        "melancholic",
+        "lonely",
+        "disappointed",
+        "tired",
+        "worried",
+        "nervous",
+        "hesitant",
+        "nostalgic",
+        "angry",
+        "frustrated",
+        "annoyed",
+        "sarcastic",
+        "stern",
+        "urgent",
+        "panicked",
+        "fearful",
+        "dramatic",
+        "mysterious",
+        "suspicious",
+        "surprised",
+        "shocked",
+        "awed",
+        "curious",
+    ]
+)
+"""The 49 moods to use on the Hinglish voices. The others are accepted too, but are weaker there,
+and nine of them (``warm``, ``calm``, ``reassuring``, …) do little or nothing."""
+
 PAUSES = frozenset(("pause", "longpause"))
 INTENSITY = frozenset(("slightly", "very"))
 ALL_TAGS = MOODS | SOUNDS | PAUSES | INTENSITY | {"neutral"}
@@ -138,8 +200,20 @@ _SPACES = re.compile(r"[ \t]{2,}")
 
 
 def is_expressive(voice: str) -> bool:
-    """True for a voice that reads tags: ``hx_…`` (Hinglish v5) or ``x_…`` (English (US))."""
-    return voice.startswith(("hx_", "x_"))
+    """True for a voice that reads tags: ``hx6_…`` (Hinglish v6), ``hx_…`` (Hinglish v5) or
+    ``x_…`` (English (US))."""
+    return voice.startswith(("hx6_", "hx_", "x_"))
+
+
+def is_hinglish(voice: str) -> bool:
+    """True for an expressive Hinglish voice."""
+    return voice.startswith(("hx6_", "hx_"))
+
+
+def hesitates(voice: str) -> bool:
+    """True for a voice that hesitates at three dots and goes on in the same breath (Hinglish v6).
+    The others read them as a full stop."""
+    return voice.startswith("hx6_")
 
 
 def expression_mood(expression: str) -> str | None:

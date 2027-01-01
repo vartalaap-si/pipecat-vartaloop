@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pipecat-vartaloop"
-version = "0.2.0"
-description = "Vartaloop TTS services for Pipecat: Hinglish and Indian-language text-to-speech, streamed from the first frame"
+version = "0.3.0"
+description = "Vartaloop speech-to-text and text-to-speech services for Pipecat: Hindi, Hinglish and English, streamed both ways"
 readme = "README.md"
 license = "BSD-2-Clause"
 requires-python = ">=3.11"
 authors = [{ name = "Vartaloop" }]
-keywords = ["pipecat", "tts", "vartaloop", "hinglish", "voice", "agents"]
+keywords = ["pipecat", "stt", "tts", "vartaloop", "hindi", "hinglish", "voice", "agents"]
 classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: BSD License",

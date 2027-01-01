@@ -1,83 +1,131 @@
 # pipecat-vartaloop
 
-[Vartaloop](https://vartaloop.ai) text-to-speech for [Pipecat](https://github.com/pipecat-ai/pipecat): Hinglish and
-Indian-language voices (model `narad`), streamed from the first 80 ms frame. It is a
+[Vartaloop](https://vartaloop.ai) speech-to-text and text-to-speech for
+[Pipecat](https://github.com/pipecat-ai/pipecat): Hindi, Hinglish and English, streamed both ways. It is a
 [Pipecat community integration](https://docs.pipecat.ai/api-reference/server/services/community-integrations), installed
 as its own package and imported as `pipecat_vartaloop`.
 
-Tested with Pipecat 1.18 (2026-12-09); 1.18 or later is required. Maintained by Vartaloop, the company behind the service.
+Tested with Pipecat 1.18 and 1.19; 1.18 or later is required. Maintained by Vartaloop, the company behind the service.
 
 ```bash
 uv add pipecat-vartaloop
 export VARTALOOP_API_KEY=vt_live_…    # from https://tts.vartaloop.ai
+export VARTALOOP_STT_API_KEY=…        # speech-to-text is in alpha and has keys of its own
 ```
 
 ```python
-from pipecat_vartaloop import VartaloopTTSService
+from pipecat_vartaloop import VartaloopSTTService, VartaloopTTSService
 
-tts = VartaloopTTSService(
-    api_key=os.environ["VARTALOOP_API_KEY"],
-    settings=VartaloopTTSService.Settings(voice="saanvi", expression="neutral", digits="auto"),
-)
+stt = VartaloopSTTService(settings=VartaloopSTTService.Settings(language="hi"))
+tts = VartaloopTTSService(settings=VartaloopTTSService.Settings(voice="hx6_bela"))
 pipeline = Pipeline([transport.input(), stt, user_aggregator, llm, tts, transport.output(), assistant_aggregator])
 ```
 
-Demo (36 s, live API): a greeting, a barge-in mid-answer, the new answer, and an expression change mid-call,
-with first audio at 52–61 ms on every turn: [docs/demo/vartaloop-pipecat-demo.mp4](docs/demo/vartaloop-pipecat-demo.mp4),
-recorded with `examples/interruption_demo.py`.
+`examples/voice-vartaloop.py` is the complete voice agent. Run it with `uv run python examples/voice-vartaloop.py
+--transport webrtc` and talk to it in the browser; `examples/voice-vartaloop-http.py` is the variant with speech over HTTP.
+
+Demo of the voice (36 s, live API): a greeting, a barge-in mid-answer, the new answer, and an expression change mid-call:
+[docs/demo/vartaloop-pipecat-demo.mp4](docs/demo/vartaloop-pipecat-demo.mp4), recorded with
+`examples/interruption_demo.py`.
 
 ## Services
 
 | class | base | transport | use when |
 |---|---|---|---|
-| `VartaloopTTSService` | `WebsocketTTSService` | one `WS /v1/tts/stream` per session | conversational agents: every sentence of a turn is its own utterance, sent as soon as it is aggregated; audio frames carry the turn's `context_id`, so an interrupted turn's leftovers are dropped, and the socket is reopened to cancel what the server was still synthesising |
-| `VartaloopHttpTTSService` | `TTSService` | `POST /v1/tts`, chunked | pipelines without interruptions; the body is forwarded chunk by chunk |
+| `VartaloopSTTService` | `WebsocketSTTService` | one `WS /v1/stt/stream` per session | the user speaks Hindi, English or a mix of both |
+| `VartaloopTTSService` | `WebsocketTTSService` | one `WS /v1/tts/stream` per session | conversational agents: every sentence of a turn is its own utterance, sent as soon as it is complete, and an interruption stops the server |
+| `VartaloopHttpTTSService` | `TTSService` | `POST /v1/tts`, chunked | pipelines without interruptions |
+
+## Speech-to-text
+
+Interim transcripts arrive while the user speaks (`InterimTranscriptionFrame`), and a final one at every pause
+(`TranscriptionFrame`). Give the user aggregator a VAD, as in the example: when it reports the end of speech, the service
+asks for whatever is still open, and the answer marks the transcript as final, so Pipecat's turn strategies have nothing
+to wait for.
+
+- **Audio** is sent frame by frame, as it comes from the transport, at the pipeline's own rate. Every common rate from 8
+  to 48 kHz is taken as it is: phone audio needs no conversion.
+- **A broken connection loses no words.** The service connects again and sends the audio that no final transcript has
+  covered yet.
+- **Word times and confidence** are in the frame's `result`, which is the server's own message.
+
+`VartaloopSTTService.Settings` (an `STTSettings`); every field can be changed during a call with
+`STTUpdateSettingsFrame`. `expect` applies at once, anything else with a new connection, at the end of the turn if the
+user is speaking.
+
+| field | default | notes |
+|---|---|---|
+| `language` | `hi` | `hi` is Hindi and Hinglish, English words included; `en` English; `auto` for callers who may speak either |
+| `script` | `native` | how the text is written: `native` (Hindi in Devanagari, English in Latin letters), `roman` or `deva` |
+| `endpointing_ms` | `160` | the pause after which the server ends an utterance by itself. With 160 the text is usually there before the VAD reports the end of speech. `0` leaves it to the VAD |
+| `expect` | `free` | what you just asked the user for, which decides how numbers are written: `digits` (phone numbers, codes), `amount`, `date`, `time` |
+| `verbatim` | `False` | keep numbers as words |
+
+```python
+# the agent has just asked for a phone number
+await worker.queue_frame(STTUpdateSettingsFrame(delta=VartaloopSTTService.Settings(expect="digits")))
+```
+
+## Text-to-speech
 
 Frames: `TTSStartedFrame` → `TTSAudioRawFrame` (16-bit PCM, 24 kHz, resampled to the pipeline rate when it differs) →
 `TTSStoppedFrame`, with `TTSTextFrame` for the spoken text. TTFB metrics stop on the server's `first_audio_ms` event
 (WebSocket) or the first body chunk (HTTP).
 
-## Settings
+When the user interrupts, `VartaloopTTSService` drops its connection, which stops the server, and opens the next one in
+the background: the bot falls silent without waiting for the network. Speech that must not be interrupted
+(`TTSSpeakFrame` with `interruptible = False`) is spoken to its end.
 
-`VartaloopTTSService.Settings` (a `TTSSettings`); every field can be changed at runtime with `TTSUpdateSettingsFrame`
-and applies from the next sentence without reconnecting.
+`VartaloopTTSService.Settings` (a `TTSSettings`); every field can be changed during a call with `TTSUpdateSettingsFrame`
+and applies from the next sentence, on the same connection.
 
 | field | default | API field | notes |
 |---|---|---|---|
-| `voice` | `saanvi` | `voice` | any id from `GET /v1/voices`; the voice decides the language and the model. `hx_…` and `x_…` are the expressive voices (see below) |
-| `model` | `narad` | — | the model family; the server picks the model from the voice |
-| `expression` (alias `style`) | `neutral` | `style` | `excited`, `sad`, `whisper` on the voices that carry them; on an expressive voice a mood tag (any of the 82 moods) |
-| `digits` | `auto` | `digits` | `hi`, `mixed`, `en`, `auto` |
+| `voice` | `saanvi` | `voice` | any id from `GET /v1/voices`; the voice decides the language and the model. `hx6_…` and `x_…` are the expressive voices (see below) |
+| `expression` (alias `style`) | `neutral` | `style` | `excited`, `sad`, `whisper` on the voices that carry them; on an expressive voice any mood |
+| `digits` | `auto` | `digits` | how numbers are read: `hi`, `mixed`, `en`, `auto` |
 | `speed` (alias `pace`) | voice's pace | `speed` | 0.5–2.0 |
-| `temperature` | server 0.3 | `temperature` | 0–2 |
+| `temperature` | server's | `temperature` | 0–2 |
 | `seed` | random | `seed` | |
-| `postfx` | server on | `postfx` | |
+| `postfx` | server's | `postfx` | |
 | `profile` | `default` | `profile` | `telephony` |
-| `roman_hindi` | server `auto` | `roman_hindi` | `off` reads Latin words as written instead of as Roman Hindi |
+| `roman_hindi` | server's `auto` | `roman_hindi` | `off` reads Latin words as written instead of as Roman Hindi |
 | `raw` | `False` | `raw` | skip the normaliser |
-| `language` | `None` | — | not a parameter: the voice decides |
+| `extra` | `{}` | any | any other field of the API's request, such as `{"pitch": -1}` or `{"dictionary_id": "…"}` |
+| `model` | `narad` | — | for metrics only; the server picks the model from the voice |
+| `language` | `None` | — | not used: the voice decides |
 
-## Expressive voices
+### Expressive voices
 
-Voices starting with `hx_` (Hinglish v5 Expressive, such as `hx_bela` and `hx_sahil`) and `x_` (English (US) Expressive, such as `x_becca` and `x_stanley`) take direction inside the text: a mood around words (`<warm> … </warm>`, `<whispers> … </whispers>`), a sound at a point (`<laughs>`, `<sighs>`) or a pause (`<pause>`, `<longpause>`).
+Voices starting with `hx6_` (Hinglish v6, such as `hx6_bela` and `hx6_sahil`) and `x_` (English (US), such as `x_becca`
+and `x_stanley`) take direction inside the text: a mood around words (`<cheerful> … </cheerful>`), a sound at a point
+(`<laughs>`, `<sighs>`) or a pause (`<pause>`, `<longpause>`). The `hx_…` voices are Hinglish v5, which v6 replaces: every
+`hx_<name>` is also there as `hx6_<name>`.
 
 There are two ways to use them:
 
-- **Vartaloop tags in the prompt.** Ask the LLM to write the tags. The service keeps a mood going when the reply is cut into sentences and never sends a tag on its own. On these voices `expression` becomes a mood around every sentence that has none (any of the 82 moods, such as `warm` or `reassuring`).
-- **Pipecat expressive conversation.** With `PipelineParams(enable_expressive_conversation=True)`, Pipecat's universal tags (`<<warm>>`, `[[laugh]]`, `[[pause 800]]`, `<<slow: 4 7 2>>`) are written in Vartaloop's markup by `VartaloopExpressionAdapter`, which declares the 82 moods and 17 sounds.
+- **Vartaloop tags in the prompt.** Ask the LLM to write the tags. The service keeps a mood going when the reply is cut
+  into sentences and never sends a tag on its own. `expression` becomes a mood around every sentence that has none.
+- **Pipecat expressive conversation.** With `PipelineParams(enable_expressive_conversation=True)`, Pipecat's universal
+  tags (`<<happy>>`, `[[laugh]]`, `[[pause 800]]`, `<<slow: 4 7 2>>`) are written in Vartaloop's markup by
+  `VartaloopExpressionAdapter`.
 
-On the other voices the tags are removed before synthesis, so they are never read aloud. See the [Hinglish v5 Expressive](https://docs.vartaloop.ai/guides/expressive-hinglish/) and [English (US) Expressive](https://docs.vartaloop.ai/guides/expressive-english/) guides for every tag.
+The two families do not perform the same things: Hinglish has 49 moods and 14 sounds, English (US) 82 moods and 12
+sounds. `warm`, `calm`, `reassuring`, `grateful`, `loving`, `polite`, `professional`, `apologetic` and `lowpitch` do
+little on a Hinglish voice; write `friendly`, `soothing` or `empathetic` there. The adapter does that by itself. On the
+other voices the tags are removed, so they are never read aloud. Every tag is in the
+[Hinglish v6](https://docs.vartaloop.ai/guides/expressive-hinglish-v6/) and
+[English (US)](https://docs.vartaloop.ai/guides/expressive-english/) guides.
 
-## Example
+**Hesitations.** A Hinglish v6 voice hesitates at three dots and goes on in the same breath:
+`मुझे लगता है... कि parcel कल पहुँचेगा`. The service sends such a sentence in one piece. On the other voices three dots
+end the sentence.
 
-`examples/voice-vartaloop.py` is a complete voice agent (`uv run python examples/voice-vartaloop.py` with the Pipecat
-runner; `--transport webrtc` opens a browser client). `examples/voice-vartaloop-http.py` is the HTTP variant.
+## Latency
 
-## Benchmark
-
-`bench/bench.py` times the service through a real pipeline (TTSStartedFrame to the first TTSAudioRawFrame, then to
-TTSStoppedFrame) against raw WebSocket calls to the same API, interleaved so network drift hits both alike. From a Mac
-on a home connection to `api.vartaloop.ai` (Mumbai), 2026-11-08, 8 iterations, warm prefill cache:
+`bench/bench.py` times the text-to-speech service through a real pipeline (TTSStartedFrame to the first TTSAudioRawFrame,
+then to TTSStoppedFrame) against raw WebSocket calls to the same API, interleaved so network drift hits both alike. From
+a Mac on a home connection to `api.vartaloop.ai` (Mumbai), 2026-11-08, 8 iterations, warm prefill cache:
 
 | path | text | TTFA p50 ms | TTFA p95 ms | E2E p50 ms | audio s | service − raw TTFA p50 ms |
 |---|---|---|---|---|---|---|
@@ -93,9 +141,10 @@ The service adds about 2 ms to time-to-first-audio over a raw WebSocket call (wi
 ## Tests
 
 ```bash
-uv run pytest tests/test_vartaloop_tts.py -n 0     # a fake Vartaloop WebSocket server speaks the real protocol
+uv run --with pytest --with pytest-asyncio pytest tests     # fake Vartaloop servers speak the real protocols
 ```
 
 ## Docs
 
-`docs/vartaloop.mdx` is the service page for [pipecat-ai/docs](https://github.com/pipecat-ai/docs).
+`docs/vartaloop.mdx` and `docs/vartaloop-stt.mdx` are the service pages for
+[pipecat-ai/docs](https://github.com/pipecat-ai/docs).

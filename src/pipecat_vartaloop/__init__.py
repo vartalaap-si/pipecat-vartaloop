@@ -4,9 +4,10 @@
 # SPDX-License-Identifier: BSD 2-Clause License
 #
 
-"""Vartaloop text-to-speech services for Pipecat."""
+"""Vartaloop speech-to-text and text-to-speech services for Pipecat."""
 
 from pipecat_vartaloop.expression import VartaloopExpressionAdapter
+from pipecat_vartaloop.stt import VartaloopSTTService, VartaloopSTTSettings
 from pipecat_vartaloop.tts import (
     VartaloopHttpTTSService,
     VartaloopTTSService,
@@ -16,6 +17,8 @@ from pipecat_vartaloop.tts import (
 __all__ = [
     "VartaloopExpressionAdapter",
     "VartaloopHttpTTSService",
+    "VartaloopSTTService",
+    "VartaloopSTTSettings",
     "VartaloopTTSService",
     "VartaloopTTSSettings",
 ]

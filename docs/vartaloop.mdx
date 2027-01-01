@@ -110,8 +110,8 @@ reconnecting.
 
 | Field         | Type            | Default     | Description                                                                                                                                        |
 | ------------- | --------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `voice`       | `str`           | `"saanvi"`  | Voice id. The voice sets the language and model; `hx_…` and `x_…` voices are expressive. See the [Vartaloop docs](https://docs.vartaloop.ai) for the voice list. |
-| `expression`  | `str`           | `"neutral"` | Delivery: `"neutral"`, `"excited"`, `"sad"`, or `"whisper"`. A voice without the expression plays neutral. On an expressive voice, any of the 82 moods. Alias: `style`. |
+| `voice`       | `str`           | `"saanvi"`  | Voice id. The voice sets the language and model; `hx6_…` and `x_…` voices are expressive. See the [Vartaloop docs](https://docs.vartaloop.ai) for the voice list. |
+| `expression`  | `str`           | `"neutral"` | Delivery: `"neutral"`, `"excited"`, `"sad"`, or `"whisper"`. A voice without the expression plays neutral. On an expressive voice, any mood. Alias: `style`. |
 | `digits`      | `str`           | `"auto"`    | How digits are read in Hinglish text: `"auto"`, `"hi"` (Hindi number words), `"mixed"` (codes in English, amounts in Hindi), or `"en"`.            |
 | `speed`       | `float \| None` | `None`      | Speaking pace from 0.5 to 2.0, pitch preserved. `None` keeps the voice's own pace. Alias: `pace`.                                                  |
 | `temperature` | `float \| None` | `None`      | Sampling temperature from 0 to 2. `None` uses the server default.                                                                                  |
@@ -120,6 +120,7 @@ reconnecting.
 | `profile`     | `str \| None`   | `None`      | `"default"` or `"telephony"`, which shapes audio for 8 kHz phone calls.                                                                            |
 | `roman_hindi` | `str \| None`   | `None`      | `"off"` reads Latin words as written instead of as Roman Hindi. `None` uses the server default (`"auto"`). |
 | `raw`         | `bool`          | `False`     | Skip the server's text normaliser, for text that is already normalised.                                                                            |
+| `extra`       | `dict`          | `{}`        | Any other field of the API's request, such as `{"pitch": -1}` or `{"dictionary_id": "…"}`.                                                         |
 
 ## Usage
 
@@ -167,9 +168,9 @@ await task.queue_frame(
 
 ### Expressive Voices
 
-Voices starting with `hx_` (Hinglish v5 Expressive, such as `hx_bela`) and
-`x_` (English (US) Expressive, such as `x_becca`) take moods, sounds, and
-pauses as tags in the text: `<warm> … </warm>`, `<laughs>`, `<pause>`.
+Voices starting with `hx6_` (Hinglish v6, such as `hx6_bela`) and `x_` (English
+(US), such as `x_becca`) take moods, sounds, and pauses as tags in the text:
+`<cheerful> … </cheerful>`, `<laughs>`, `<pause>`.
 
 Turn on Pipecat's expressive conversation and the service writes the
 universal tags in Vartaloop's markup:
@@ -179,7 +180,7 @@ from pipecat.pipeline.worker import PipelineParams
 
 tts = VartaloopTTSService(
     api_key=os.getenv("VARTALOOP_API_KEY"),
-    settings=VartaloopTTSService.Settings(voice="hx_bela"),
+    settings=VartaloopTTSService.Settings(voice="hx6_bela"),
 )
 params = PipelineParams(enable_expressive_conversation=True)
 ```
@@ -187,14 +188,18 @@ params = PipelineParams(enable_expressive_conversation=True)
 You can also prompt the LLM to write Vartaloop's own tags. The service keeps a
 mood going across the sentences of a reply, and never sends a tag on its own.
 On other voices the tags are removed, so they are never read aloud. See the
-[Hinglish v5 Expressive](https://docs.vartaloop.ai/guides/expressive-hinglish/)
-and [English (US) Expressive](https://docs.vartaloop.ai/guides/expressive-english/)
-guides for every tag.
+[Hinglish v6](https://docs.vartaloop.ai/guides/expressive-hinglish-v6/) and
+[English (US)](https://docs.vartaloop.ai/guides/expressive-english/) guides for
+every tag.
+
+A Hinglish v6 voice hesitates at three dots and goes on in the same breath
+(`मुझे लगता है... कि parcel कल पहुँचेगा`). The service sends such a sentence in
+one piece.
 
 ## Notes
 
-- **Interruptions**: `VartaloopTTSService` drops the interrupted turn's audio
-  and reopens its WebSocket, so the server stops synthesising it. Use it for
-  conversational agents, and `VartaloopHttpTTSService` for pipelines without
-  interruptions.
-- **Compatibility**: tested with Pipecat 1.18. Expressive conversation needs Pipecat 1.18 or later.
+- **Interruptions**: `VartaloopTTSService` drops its WebSocket when the user
+  interrupts, so the server stops synthesising, and opens the next one in the
+  background. Use it for conversational agents, and `VartaloopHttpTTSService`
+  for pipelines without interruptions.
+- **Compatibility**: tested with Pipecat 1.18 and 1.19. Pipecat 1.18 or later is required.
