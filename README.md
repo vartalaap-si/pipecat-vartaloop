@@ -105,7 +105,8 @@ and `x_stanley`) take direction inside the text: a mood around words (`<cheerful
 There are two ways to use them:
 
 - **Vartaloop tags in the prompt.** Ask the LLM to write the tags. The service keeps a mood going when the reply is cut
-  into sentences and never sends a tag on its own. `expression` becomes a mood around every sentence that has none.
+  into sentences and never sends a tag on its own. Clients are shown the words without the tags; the context keeps
+  them. `expression` becomes a mood around every sentence that has none.
 - **Pipecat expressive conversation.** With `PipelineParams(enable_expressive_conversation=True)`, Pipecat's universal
   tags (`<<happy>>`, `[[laugh]]`, `[[pause 800]]`, `<<slow: 4 7 2>>`) are written in Vartaloop's markup by
   `VartaloopExpressionAdapter`.

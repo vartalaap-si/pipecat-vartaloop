@@ -23,13 +23,14 @@ import aiohttp
 from loguru import logger
 from pipecat.adapters.tts.base_expression_adapter import BaseExpressionAdapter
 from pipecat.frames.frames import (
+    AggregatedTextFrame,
     ErrorFrame,
     Frame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
 )
-from pipecat.processors.frame_processor import FrameProcessorSetup
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessorSetup
 from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import TTSService, WebsocketTTSService
 from pipecat.transcriptions.language import Language
@@ -211,6 +212,19 @@ class _ExpressiveMixin:
             aggregation_type=aggregator.aggregation_type,
             language=aggregator.language,
         )
+
+    async def push_frame(self, frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM):
+        """Push a frame, and take the tags out of the text a client is shown.
+
+        The context gets ``raw_text``, with the tags as the LLM wrote them.
+
+        Args:
+            frame: The frame to push.
+            direction: The direction to push it in.
+        """
+        if isinstance(frame, AggregatedTextFrame) and frame.raw_text:
+            frame.text = _tags.strip_tags(frame.text)
+        await super().push_frame(frame, direction)
 
     def _carry(self, context_id: str) -> _tags.TagCarry:
         if not hasattr(self, "_tag_carries"):

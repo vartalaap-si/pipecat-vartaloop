@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 import pytest
 from pipecat.expressive.expression import ExpressionDelivery, ExpressionSound
 from pipecat.frames.frames import (
+    AggregatedTextFrame,
     ErrorFrame,
     InterruptionFrame,
     LLMFullResponseEndFrame,
@@ -658,6 +659,28 @@ async def test_tags_are_removed_for_a_voice_that_would_read_them_aloud():
         server.close()
         await server.wait_closed()
     assert [m["text"].strip() for m in fake.received] == ["Namaste, kaise ho?"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["hx6_bela", "saanvi"])
+async def test_clients_are_shown_the_words_and_the_context_keeps_the_tags(voice):
+    """Pipecat shows a frame's ``text`` and puts its ``raw_text`` into the context."""
+    reply = "<cheerful> Namaste! </cheerful> <chuckles> Kaise ho? 3 < 5."
+    fake = _FakeVartaloop()
+    async with _serving(fake) as url:
+        down = await _speak_reply(_ws_service(url, voice=voice), [reply])
+    shown = [f for f in down if isinstance(f, AggregatedTextFrame)]
+    for kind in (AggregatedTextFrame, TTSTextFrame):  # before it is spoken, and after
+        frames = [f for f in shown if type(f) is kind]
+        assert " ".join(f.text for f in frames).split() == [
+            "Namaste!",
+            "Kaise",
+            "ho?",
+            "3",
+            "<",
+            "5.",
+        ]
+        assert " ".join(f.raw_text for f in frames).split() == reply.split()
 
 
 @pytest.mark.asyncio
