@@ -133,19 +133,18 @@ collected on the way.
 **Interruptions.** The bot falls silent after 3 ms. With 0.2.0 it took the network's time as well: 172 ms at 40 ms round trip.
 
 **Text-to-speech.** `bench/bench.py` times the service through a real pipeline (TTSStartedFrame to the first TTSAudioRawFrame,
-then to TTSStoppedFrame) against raw WebSocket calls to the same API, interleaved so network drift hits both alike. From
-a Mac on a home connection to `api.vartaloop.ai` (Mumbai), 2026-11-08, 8 iterations, warm prefill cache:
+then to TTSStoppedFrame) against raw WebSocket calls to the same API, one after the other. From a Mac on a home connection to
+`api.vartaloop.ai` (Mumbai), 2 January 2027, 10 rounds, warm prefill cache:
 
-| path | text | TTFA p50 ms | TTFA p95 ms | E2E p50 ms | audio s | service − raw TTFA p50 ms |
-|---|---|---|---|---|---|---|
-| ws/raw | 1s | 40.2 | 53.0 | 326 | 2.92 |  |
-| pipecat/ws | 1s | 41.9 | 49.9 | 343 | 3.12 | +1.6 |
-| ws/raw | 3s | 46.1 | 50.4 | 1610 | 15.00 |  |
-| pipecat/ws | 3s | 41.1 | 43.3 | 1555 | 14.88 | -2.6 |
+| path | text | first audio p50 ms | first audio p95 ms | whole reply p50 ms | audio s |
+|---|---|---|---|---|---|
+| raw WebSocket | 1 sentence | 57.2 | 68.6 | 289 | 2.24 |
+| service | 1 sentence | 54.8 | 68.6 | 290 | 2.16 |
+| raw WebSocket | 3 sentences | 55.3 | 88.8 | 1342 | 12.58 |
+| service | 3 sentences | 53.3 | 59.6 | 1391 | 13.08 |
 
-The service adds about 2 ms to time-to-first-audio over a raw WebSocket call (within the run-to-run noise); the
-3-sentence turn is three utterances sent back to back, so its audio flows without a gap between sentences. Raw numbers:
-`bench/RESULTS.md`.
+The service adds nothing that can be told from chance. A reply of three sentences is three utterances sent back to back, so
+its audio flows without a gap between them.
 
 ## Tests
 

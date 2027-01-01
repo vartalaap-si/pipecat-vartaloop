@@ -1,10 +1,10 @@
-# Vartaloop TTS bench — Pipecat service — 2026-11-08 01:51 — https://api.vartaloop.ai
+# Vartaloop TTS bench — Pipecat service — 2027-01-02 02:43 — https://api.vartaloop.ai
 
-## Latency (8 interleaved iterations, warm)
+## Latency (10 interleaved iterations, warm)
 
 | path | text | TTFA p50 ms | TTFA p95 ms | E2E p50 ms | audio s | service − raw TTFA p50 ms |
 |---|---|---|---|---|---|---|
-| ws/raw | 1s | 40.2 | 53.0 | 326 | 2.92 |  |
-| pipecat/ws | 1s | 41.9 | 49.9 | 343 | 3.12 | +1.6 |
-| ws/raw | 3s | 46.1 | 50.4 | 1610 | 15.00 |  |
-| pipecat/ws | 3s | 41.1 | 43.3 | 1555 | 14.88 | -2.6 |
+| ws/raw | 1s | 57.2 | 68.6 | 289 | 2.24 |  |
+| pipecat/ws | 1s | 54.8 | 68.6 | 290 | 2.16 | -2.4 |
+| ws/raw | 3s | 55.3 | 88.8 | 1342 | 12.58 |  |
+| pipecat/ws | 3s | 53.3 | 59.6 | 1391 | 13.08 | -2.4 |
