@@ -21,7 +21,8 @@ tts = VartaloopTTSService(settings=VartaloopTTSService.Settings(voice="hx6_bela"
 pipeline = Pipeline([transport.input(), stt, user_aggregator, llm, tts, transport.output(), assistant_aggregator])
 ```
 
-`examples/voice-vartaloop.py` is the complete voice agent. Run it with `uv run python examples/voice-vartaloop.py
+The [guide](https://docs.vartaloop.ai/guides/pipecat/) takes you from the keys to a bot on the phone, with recipes for phone
+numbers, English and expressive conversation. `examples/voice-vartaloop.py` is the complete voice agent. Run it with `uv run python examples/voice-vartaloop.py
 --transport webrtc` and talk to it in the browser; `examples/voice-vartaloop-http.py` is the variant with speech over HTTP.
 
 Demo of the voice (36 s, live API): a greeting, a barge-in mid-answer, the new answer, and an expression change mid-call:
@@ -124,7 +125,14 @@ end the sentence.
 
 ## Latency
 
-`bench/bench.py` times the text-to-speech service through a real pipeline (TTSStartedFrame to the first TTSAudioRawFrame,
+**Speech-to-text.** The same live audio goes to a raw WebSocket and to the service at the same time, against a server on the
+same machine, so that no network hides the difference. The service's final transcript comes 0.8 ms later in the median and
+7.5 ms in the 90th percentile; a second raw connection against the first differs by 0.0 and 6.7 ms. Nothing is resampled or
+collected on the way.
+
+**Interruptions.** The bot falls silent after 3 ms. With 0.2.0 it took the network's time as well: 172 ms at 40 ms round trip.
+
+**Text-to-speech.** `bench/bench.py` times the service through a real pipeline (TTSStartedFrame to the first TTSAudioRawFrame,
 then to TTSStoppedFrame) against raw WebSocket calls to the same API, interleaved so network drift hits both alike. From
 a Mac on a home connection to `api.vartaloop.ai` (Mumbai), 2026-11-08, 8 iterations, warm prefill cache:
 

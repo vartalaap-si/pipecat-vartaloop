@@ -34,8 +34,8 @@ sentence as its own utterance as soon as it is aggregated.
   >
     A Hinglish voice agent using `VartaloopTTSService`
   </Card>
-  <Card title="Vartaloop Docs" icon="book" href="https://docs.vartaloop.ai">
-    Voices, text normalisation, and the API reference
+  <Card title="Vartaloop Docs" icon="book" href="https://docs.vartaloop.ai/guides/pipecat/">
+    A complete bot, recipes, voices, and the API reference
   </Card>
 </CardGroup>
 
@@ -159,7 +159,7 @@ Push a `TTSUpdateSettingsFrame`:
 ```python
 from pipecat.frames.frames import TTSUpdateSettingsFrame
 
-await task.queue_frame(
+await worker.queue_frame(
     TTSUpdateSettingsFrame(
         delta=VartaloopTTSService.Settings(expression="excited")
     )
@@ -187,7 +187,8 @@ params = PipelineParams(enable_expressive_conversation=True)
 
 You can also prompt the LLM to write Vartaloop's own tags. The service keeps a
 mood going across the sentences of a reply, and never sends a tag on its own.
-On other voices the tags are removed, so they are never read aloud. See the
+Clients are shown the words without the tags, and the context keeps them. On
+other voices the tags are removed, so they are never read aloud. See the
 [Hinglish v6](https://docs.vartaloop.ai/guides/expressive-hinglish-v6/) and
 [English (US)](https://docs.vartaloop.ai/guides/expressive-english/) guides for
 every tag.
