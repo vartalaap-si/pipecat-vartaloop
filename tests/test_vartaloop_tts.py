@@ -355,6 +355,23 @@ class _Session:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rate", [8000, 16000, 48000])
+async def test_a_call_gets_the_audio_at_its_own_rate(rate):
+    """The API sends 24 kHz; a phone line runs at 8."""
+    fake = _FakeVartaloop()
+    async with _serving(fake) as url:
+        tts = VartaloopTTSService(api_key="vt_live_test", url=url, sample_rate=rate)
+        down, up = await run_test(
+            tts, frames_to_send=[TTSSpeakFrame("नमस्ते, कैसे हैं आप?"), SleepFrame(0.3)]
+        )
+    audio = [f for f in down if isinstance(f, TTSAudioRawFrame)]
+    assert audio and {f.sample_rate for f in audio} == {rate}
+    expected = 2 * len(FRAME) * rate // VARTALOOP_SAMPLE_RATE
+    assert abs(sum(len(f.audio) for f in audio) - expected) <= 0.1 * expected
+    assert not [f for f in up if isinstance(f, ErrorFrame)]
+
+
+@pytest.mark.asyncio
 async def test_http_service_streams_the_chunked_body_as_it_arrives():
     session = _Session(_Response(200, chunks=[FRAME[:100], FRAME[100:], FRAME]))
     tts = VartaloopHttpTTSService(

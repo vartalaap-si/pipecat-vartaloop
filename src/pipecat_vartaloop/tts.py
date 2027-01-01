@@ -479,14 +479,9 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
                 _, context_id = self._current
                 if not self.audio_context_available(context_id):
                     continue
-                audio = message
-                if self.sample_rate != VARTALOOP_SAMPLE_RATE:
-                    audio = await self._resampler.resample(
-                        audio, VARTALOOP_SAMPLE_RATE, self.sample_rate
-                    )
-                frame = TTSAudioRawFrame(
-                    audio=audio,
-                    sample_rate=self.sample_rate,
+                frame = TTSAudioRawFrame(  # Pipecat converts it to the rate of the call
+                    audio=message,
+                    sample_rate=VARTALOOP_SAMPLE_RATE,
                     num_channels=1,
                     context_id=context_id,
                 )

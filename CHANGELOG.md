@@ -8,6 +8,7 @@
 - Speech with `interruptible = False` is spoken to its end when a reply after it is interrupted.
 - `VartaloopExpressionAdapter` offers what each family of voices performs: 49 moods and 14 sounds on Hinglish, 82 moods and 12 sounds on English (US). It writes one mood at a time, and replaces the moods that do little on a Hinglish voice (`warm` becomes `friendly`, `calm` becomes `soothing`).
 - Clients are shown the words without the tags: a spoken-text frame has them in `text`, and the reply as the LLM wrote it in `raw_text`, which goes into the context.
+- **Calls at 8 or 16 kHz have a voice again with Pipecat 1.18 and later.** `VartaloopTTSService` used a converter that Pipecat has moved, and failed at every rate but 24 kHz. Pipecat converts the audio now.
 - New setting `extra`: any other field of the API's request.
 
 ## 0.2.0 — 2026-12-09
