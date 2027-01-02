@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2027-01-02
 
 - **Speech-to-text:** `VartaloopSTTService`, for Hindi, Hinglish and English. Interim transcripts while the user speaks, a final one at every pause, and the transcript marked as final when the VAD reports the end of speech. Settings: `language`, `script`, `endpointing_ms`, `expect`, `verbatim`, all changeable mid-call. When the connection breaks, the audio that has no transcript yet is sent again.
 - **Hinglish v6 voices** (`hx6_…`) are expressive voices: tags are kept, `style` is never sent, and a hesitation (`मुझे लगता है... कि`) is spoken in one piece.
