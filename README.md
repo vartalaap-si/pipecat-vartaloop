@@ -22,8 +22,12 @@ pipeline = Pipeline([transport.input(), stt, user_aggregator, llm, tts, transpor
 ```
 
 The [guide](https://docs.vartaloop.ai/guides/pipecat/) takes you from the keys to a bot on the phone, with recipes for phone
-numbers, English and expressive conversation. `examples/voice-vartaloop.py` is the complete voice agent. Run it with `uv run python examples/voice-vartaloop.py
---transport webrtc` and talk to it in the browser; `examples/voice-vartaloop-http.py` is the variant with speech over HTTP.
+numbers, English and expressive conversation. `examples/voice-vartaloop.py` is the complete voice agent; `examples/voice-vartaloop-http.py`
+is the variant with speech over HTTP. Run it from a clone and talk to it in the browser. Every transport the example offers needs its extra of Pipecat:
+
+```bash
+uv run --with "pipecat-ai[daily,livekit,runner,silero,webrtc,websocket]" python examples/voice-vartaloop.py --transport webrtc
+```
 
 Demo of the voice (36 s, live API): a greeting, a barge-in mid-answer, the new answer, and an expression change mid-call:
 [docs/demo/vartaloop-pipecat-demo.mp4](docs/demo/vartaloop-pipecat-demo.mp4), recorded with
