@@ -11,6 +11,7 @@ provides a WebSocket service for conversational use and an HTTP service for simp
 pipelines. Both deliver 16-bit PCM, 24 kHz, mono, streamed from the first decoded frame.
 """
 
+import asyncio
 import json
 import os
 import uuid
@@ -22,21 +23,24 @@ import aiohttp
 from loguru import logger
 from pipecat.adapters.tts.base_expression_adapter import BaseExpressionAdapter
 from pipecat.frames.frames import (
+    AggregatedTextFrame,
     ErrorFrame,
     Frame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
 )
-from pipecat.processors.frame_processor import FrameProcessorSetup
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessorSetup
 from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import TTSService, WebsocketTTSService
 from pipecat.transcriptions.language import Language
+from pipecat.utils.text.skip_tags_aggregator import SkipTagsAggregator
 from pipecat.utils.tracing.service_decorators import traced_tts
 from pipecat.utils.types import NOT_GIVEN, NotGiven, is_given
 from websockets.protocol import State
 
 from . import _tags
+from ._aggregator import HesitationAggregator
 from .expression import VartaloopExpressionAdapter
 
 VARTALOOP_API_KEY_ENV = "VARTALOOP_API_KEY"
@@ -59,15 +63,15 @@ class VartaloopTTSSettings(TTSSettings):
         model: The model family; ``narad`` is the current one. Kept for metrics and
             future routing, the server picks the model from the voice.
         voice: Voice id (``saanvi``, ``sahil``, …; ``GET /v1/voices`` lists them). The voice
-            decides the language and the model. Voices starting ``hx_`` (Hinglish v5
-            Expressive, e.g. ``hx_bela``) and ``x_`` (English (US) Expressive, e.g.
-            ``x_becca``) take mood, sound and pause tags in the text: ``<warm> … </warm>``,
-            ``<laughs>``, ``<pause>``.
+            decides the language and the model. Voices starting ``hx6_`` (Hinglish v6
+            Expressive, e.g. ``hx6_bela``) and ``x_`` (English (US) Expressive, e.g.
+            ``x_becca``) take mood, sound and pause tags in the text: ``<happy> … </happy>``,
+            ``<laughs>``, ``<pause>``. ``hx_`` voices are Hinglish v5, which v6 replaces.
         language: Not used: the voice decides the language. Always ``None``.
         expression: Delivery of the voice: ``neutral`` (default, sends nothing), ``excited``,
             ``sad`` or ``whisper``. A voice without that expression plays neutral. On an
             expressive voice it is a mood tag around every sentence that has none of its own,
-            and any of the 82 moods is accepted (``warm``, ``reassuring``, …).
+            and any mood is accepted (``friendly``, ``soothing``, …).
         digits: How digits are read in Hinglish text: ``auto`` (default), ``hi`` (Hindi
             number words), ``mixed`` (codes and phones in English digit names, amounts in
             Hindi) or ``en`` (English number words with Indian grouping).
@@ -80,6 +84,8 @@ class VartaloopTTSSettings(TTSSettings):
         roman_hindi: ``auto`` (server default) reads typed Roman Hindi ("aapka order kal
             aayega") as Hindi; ``off`` reads Latin words as written.
         raw: Skip the server's text normaliser; the text is already normalised.
+        extra: Any other field of the API's request, such as ``{"pitch": -1}`` or
+            ``{"dictionary_id": "…"}``.
     """
 
     expression: str | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
@@ -134,6 +140,7 @@ def _utterance_body(
     default keeps applying to anything left unset.
     """
     body: dict[str, Any] = {
+        **settings.extra,
         "text": text,
         "voice": settings.voice,
         "format": "pcm16",
@@ -180,14 +187,44 @@ def _prepare_text(settings: VartaloopTTSSettings, text: str, carry: _tags.TagCar
 
 
 class _ExpressiveMixin:
-    """What both services share for the expressive voices: the expression adapter, and the
-    tags carried across the sentences of each turn."""
+    """What both services share for the expressive voices: the expression adapter, the tags
+    carried across the sentences of each turn, and hesitations that stay in one piece."""
 
     _settings: VartaloopTTSSettings
-    _vartaloop_adapter = VartaloopExpressionAdapter()
+    _english_adapter = VartaloopExpressionAdapter()
+    _hinglish_adapter = VartaloopExpressionAdapter(hinglish=True)
 
     # the carry of each turn (context) still being spoken
     _tag_carries: dict[str, _tags.TagCarry]
+
+    async def setup(self, setup: FrameProcessorSetup):
+        """Set up the service.
+
+        Args:
+            setup: Configuration object containing setup parameters.
+        """
+        await super().setup(setup)
+        # the base class may just have replaced its aggregator, for expressive conversation
+        aggregator = self._text_aggregator
+        self._text_aggregator = HesitationAggregator(
+            aggregator.tags if isinstance(aggregator, SkipTagsAggregator) else [],
+            hesitates=lambda: _tags.hesitates(str(self._settings.voice)),
+            aggregation_type=aggregator.aggregation_type,
+            language=aggregator.language,
+        )
+
+    async def push_frame(self, frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM):
+        """Push a frame, and take the tags out of the text a client is shown.
+
+        The context gets ``raw_text``, with the tags as the LLM wrote them.
+
+        Args:
+            frame: The frame to push.
+            direction: The direction to push it in.
+        """
+        if isinstance(frame, AggregatedTextFrame) and frame.raw_text:
+            frame.text = _tags.strip_tags(frame.text)
+        await super().push_frame(frame, direction)
 
     def _carry(self, context_id: str) -> _tags.TagCarry:
         if not hasattr(self, "_tag_carries"):
@@ -200,9 +237,10 @@ class _ExpressiveMixin:
             self._tag_carries.pop(context_id, None)
 
     def _expression_adapter_for_voice(self, base: BaseExpressionAdapter) -> BaseExpressionAdapter:
-        if _tags.is_expressive(str(self._settings.voice)):
-            return self._vartaloop_adapter
-        return base
+        voice = str(self._settings.voice)
+        if not _tags.is_expressive(voice):
+            return base
+        return self._hinglish_adapter if _tags.is_hinglish(voice) else self._english_adapter
 
 
 class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
@@ -215,8 +253,8 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
     Audio frames are tagged with the turn's context id from those events, so an
     interrupted turn's leftover audio is dropped rather than played.
 
-    The server cancels an utterance only when the socket closes, so an interruption
-    with utterances still in flight reopens the connection.
+    The server stops speaking when the connection ends, so an interruption with utterances
+    still in flight drops the connection and has the next one opened in the background.
     """
 
     Settings = VartaloopTTSSettings
@@ -257,6 +295,10 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
         self._url = url
 
         self._receive_task = None
+        # opens the next connection after an interruption
+        self._connect_task: asyncio.Task | None = None
+        # whoever needs a connection while one is being opened waits for that one
+        self._connect_lock = asyncio.Lock()
         # request_id -> context_id of every utterance sent and not yet ended, in order
         self._utterances: dict[str, str] = {}
         # the utterance whose binary audio is arriving: (request_id, context_id)
@@ -313,29 +355,47 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
         """Close the websocket connection and clean up tasks."""
         await super()._disconnect()
 
+        if self._connect_task:
+            await self.cancel_task(self._connect_task)
+            self._connect_task = None
         if self._receive_task:
             await self.cancel_task(self._receive_task)
             self._receive_task = None
 
         await self._disconnect_websocket()
 
+    async def _replace_connection(self):
+        """Stop the server and open the next connection, without waiting for either.
+
+        The connection is dropped rather than closed: while it speaks the server does not read,
+        so it would see a goodbye only after the last word of the sentence.
+        """
+        if self._receive_task:
+            await self.cancel_task(self._receive_task)
+            self._receive_task = None
+        self._websocket = None
+        await self._disconnect()
+        self._connect_task = self.create_task(self._connect(), name="connect")
+
     async def _connect_websocket(self):
         """Connect to the Vartaloop websocket with the key on the handshake."""
-        try:
-            if self._websocket and self._websocket.state is State.OPEN:
-                return
+        async with self._connect_lock:
+            try:
+                if self._websocket and self._websocket.state is State.OPEN:
+                    return
 
-            logger.debug("Connecting to Vartaloop")
-            headers = {"Authorization": f"Bearer {self._api_key}"}
-            self._websocket = await self._websocket_connect(self._url, additional_headers=headers)
-            # a new connection carries none of the old one's utterances
-            self._utterances.clear()
-            self._current = None
-            await self._call_event_handler("on_connected")
-        except Exception as e:
-            await self.push_error(error_msg=f"Error connecting: {e}", exception=e)
-            self._websocket = None
-            await self._call_event_handler("on_connection_error", f"{e}")
+                logger.debug("Connecting to Vartaloop")
+                self._websocket = await self._websocket_connect(
+                    self._url, additional_headers={"Authorization": f"Bearer {self._api_key}"}
+                )
+                # a new connection carries none of the old one's utterances
+                self._utterances.clear()
+                self._current = None
+                await self._call_event_handler("on_connected")
+            except Exception as e:
+                await self.push_error(error_msg=f"Error connecting: {e}", exception=e)
+                self._websocket = None
+                await self._call_event_handler("on_connection_error", f"{e}")
 
     async def _disconnect_websocket(self):
         """Close the websocket connection and reset state."""
@@ -389,21 +449,25 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
             await self.remove_audio_context(context_id)
 
     async def on_audio_context_interrupted(self, context_id: str):
-        """Drop the connection when an interruption leaves utterances in flight.
+        """Stop the server when an interruption leaves utterances in flight.
 
-        The server stops an utterance only when its socket closes, and queued ones are
-        dropped with it, so this is how the interrupted speech is cancelled. A new
-        connection is opened right away for the next turn.
+        The interruption reaches the transport only after this, and until then the bot goes on
+        talking, so nothing here waits for the network.
+
+        Args:
+            context_id: The interrupted context.
         """
         self._closing.discard(context_id)
         self._drop_carry(context_id)
-        in_flight = context_id in self._utterances.values() or (
-            self._current is not None and self._current[1] == context_id
-        )
         await super().on_audio_context_interrupted(context_id)
-        if in_flight:
-            await self._disconnect()
-            await self._connect()
+        speaking = set(self._utterances.values())
+        # speech that must not be interrupted would end with the connection; then the audio of the
+        # interrupted reply is only dropped as it arrives
+        protected = any(
+            c in speaking and not x.interruptible for c, x in self._tts_contexts.items()
+        )
+        if context_id in speaking and not protected:
+            await self._replace_connection()
 
     async def _receive_messages(self):
         """Process incoming websocket messages: JSON events and binary PCM frames."""
@@ -415,14 +479,9 @@ class VartaloopTTSService(_ExpressiveMixin, WebsocketTTSService):
                 _, context_id = self._current
                 if not self.audio_context_available(context_id):
                     continue
-                audio = message
-                if self.sample_rate != VARTALOOP_SAMPLE_RATE:
-                    audio = await self._resampler.resample(
-                        audio, VARTALOOP_SAMPLE_RATE, self.sample_rate
-                    )
-                frame = TTSAudioRawFrame(
-                    audio=audio,
-                    sample_rate=self.sample_rate,
+                frame = TTSAudioRawFrame(  # Pipecat converts it to the rate of the call
+                    audio=message,
+                    sample_rate=VARTALOOP_SAMPLE_RATE,
                     num_channels=1,
                     context_id=context_id,
                 )

@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.evals.transport import EvalTransportParams
-from pipecat.frames.frames import LLMRunFrame
+from pipecat.frames.frames import TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -20,7 +20,6 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
-from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.daily.transport import DailyParams
@@ -28,9 +27,20 @@ from pipecat.transports.livekit.transport import LiveKitParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
-from pipecat_vartaloop import VartaloopTTSService
+from pipecat_vartaloop import VartaloopSTTService, VartaloopTTSService
 
 load_dotenv(override=True)
+
+INSTRUCTIONS = """
+You are Bela, a friendly assistant on a phone call with a caller from India.
+Everything you write is spoken.
+- Write natural Hinglish: Hindi in Devanagari, everyday English words in Latin letters.
+- One or two short sentences at a time. No lists, no emojis, no markdown.
+- Write numbers as digits: 4:30 बजे, ₹1,250, 98765 43210.
+- You may direct your voice, at most once in a reply, with a mood around words,
+  <cheerful> ... </cheerful>, <empathetic> ... </empathetic>, <soothing> ... </soothing>,
+  or with one sound: <chuckles>, <sighs>. To hesitate, put three dots after a word.
+"""
 
 # We use lambdas to defer transport parameter creation until the transport
 # type is selected at runtime.
@@ -61,31 +71,16 @@ transport_params = {
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     logger.info("Starting bot")
 
-    stt = DeepgramSTTService(
-        api_key=os.environ["DEEPGRAM_API_KEY"],
-        settings=DeepgramSTTService.Settings(language="hi"),
-    )
+    # Hindi with the English words people mix in. Keys: VARTALOOP_STT_API_KEY, or
+    # VARTALOOP_API_KEY when that one is good for both.
+    stt = VartaloopSTTService(settings=VartaloopSTTService.Settings(language="hi"))
 
-    # Hinglish voice. The voice decides the language and the text normaliser; `digits`
-    # picks how numbers, OTPs and amounts are read; `expression` is the delivery.
-    tts = VartaloopTTSService(
-        api_key=os.environ["VARTALOOP_API_KEY"],
-        settings=VartaloopTTSService.Settings(
-            voice="saanvi",
-            expression="neutral",
-            digits="auto",
-        ),
-    )
+    # A Hinglish v6 voice. The voice decides the language and takes the tags in the prompt above.
+    tts = VartaloopTTSService(settings=VartaloopTTSService.Settings(voice="hx6_bela"))
 
     llm = OpenAILLMService(
         api_key=os.environ["OPENAI_API_KEY"],
-        settings=OpenAILLMService.Settings(
-            system_instruction=(
-                "You are a helpful assistant in a voice conversation with a Hindi speaker. "
-                "Reply in natural Hinglish (Hindi in Devanagari with everyday English words), "
-                "in short spoken sentences. No emojis, bullet points or other formatting."
-            ),
-        ),
+        settings=OpenAILLMService.Settings(system_instruction=INSTRUCTIONS),
     )
 
     context = LLMContext()
@@ -123,11 +118,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         logger.info("Client connected")
-        # Kick off the conversation.
-        context.add_message(
-            {"role": "developer", "content": "Greet the user in Hinglish and introduce yourself."}
+        await worker.queue_frame(
+            TTSSpeakFrame(
+                "<cheerful> नमस्ते! </cheerful> मैं बेला बोल रही हूँ, बताइए, मैं आपकी क्या help करूँ?"
+            )
         )
-        await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
